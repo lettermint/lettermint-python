@@ -5,6 +5,7 @@ from .client import Lettermint
 from .emails import EmailBuilder, Emails
 from .resources import (
     Domains,
+    InboundRules,
     Messages,
     ProjectApiTokens,
     Projects,
@@ -26,6 +27,7 @@ __all__ = [
     "Domains",
     "EmailBuilder",
     "Emails",
+    "InboundRules",
     "Lettermint",
     "Messages",
     "ProjectApiTokens",

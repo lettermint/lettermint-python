@@ -13,6 +13,7 @@ from typing import Any, cast
 
 from .._generated.operations import OPERATIONS
 from .._generated.types import (
+    CreateInboundRuleRequest,
     CreateTeamInviteData,
     CreateTeamRoleData,
     DeleteSuppressionResponse,
@@ -29,6 +30,8 @@ from .._generated.types import (
     GetStatsQuery,
     GetTeamQuery,
     InboundDomainVerificationResponse,
+    InboundRuleListResponse,
+    InboundRuleMutationResponse,
     ListDomainsQuery,
     ListDomainsResponse,
     ListMessageEventsQuery,
@@ -99,6 +102,7 @@ from .._generated.types import (
     TeamUsageDetailData,
     TestWebhookResponse,
     UpdateDomainProjectsData,
+    UpdateInboundRuleRequest,
     UpdateProjectData,
     UpdateProjectTrackingDomainData,
     UpdateReportForwardingResponse,
@@ -124,6 +128,7 @@ from ..exceptions import UnexpectedResponseError
 
 __all__ = [
     "AsyncDomains",
+    "AsyncInboundRules",
     "AsyncMessages",
     "AsyncProjectApiTokens",
     "AsyncProjects",
@@ -868,8 +873,96 @@ class AsyncProjects(AsyncResource):
         )
 
 
+class AsyncInboundRules(AsyncResource):
+    """Inbound rules of an inbound route. Team token.
+
+    A rule applies one action to messages whose From address matches one of its senders: an
+    email address, or a domain together with its subdomains. Rules are checked in order, and the
+    first matching rule decides. ``allow`` skips the spam threshold, but only for senders that
+    pass DMARC, or aligned DKIM or SPF; otherwise the next rule is checked. ``quarantine`` holds
+    the message in quarantine. ``reject`` refuses it during the SMTP transaction with a 550
+    reply; it is not stored or billed. Messages that no rule matches follow the route's
+    ``inbound_unmatched_action``.
+    """
+
+    async def list(self, route_id: str, *, timeout: float | None = None) -> InboundRuleListResponse:
+        """Lists the inbound rules of a route, in the order they are checked (at most 50)."""
+        return cast(
+            InboundRuleListResponse,
+            await self._request(
+                "GET /routes/{routeId}/inbound-rules",
+                "routes.inbound_rules.list",
+                path={"routeId": route_id},
+                timeout=timeout,
+            ),
+        )
+
+    async def create(
+        self, route_id: str, body: CreateInboundRuleRequest, *, timeout: float | None = None
+    ) -> InboundRuleMutationResponse:
+        """Adds an inbound rule to a route (HTTP 201).
+
+        ``senders`` takes 1 to 1,000 email addresses or domains. Without ``position``, the rule
+        goes below the other rules. A sender that another rule with the same action already has
+        is a validation error (HTTP 422, a :class:`~lettermint.ValidationError`).
+        """
+        return cast(
+            InboundRuleMutationResponse,
+            await self._request(
+                "POST /routes/{routeId}/inbound-rules",
+                "routes.inbound_rules.create",
+                path={"routeId": route_id},
+                body=body,
+                timeout=timeout,
+            ),
+        )
+
+    async def update(
+        self,
+        route_id: str,
+        rule_id: str,
+        body: UpdateInboundRuleRequest,
+        *,
+        timeout: float | None = None,
+    ) -> InboundRuleMutationResponse:
+        """Changes the action, senders or position of an inbound rule (``PATCH``).
+
+        Leave a field out to keep it. ``senders`` replaces the current senders. A new
+        ``position`` moves the other rules to make room.
+        """
+        return cast(
+            InboundRuleMutationResponse,
+            await self._request(
+                "PATCH /routes/{routeId}/inbound-rules/{ruleId}",
+                "routes.inbound_rules.update",
+                path={"routeId": route_id, "ruleId": rule_id},
+                body=body,
+                timeout=timeout,
+            ),
+        )
+
+    async def delete(
+        self, route_id: str, rule_id: str, *, timeout: float | None = None
+    ) -> MessageResponse:
+        """Deletes an inbound rule."""
+        return cast(
+            MessageResponse,
+            await self._request(
+                "DELETE /routes/{routeId}/inbound-rules/{ruleId}",
+                "routes.inbound_rules.delete",
+                path={"routeId": route_id, "ruleId": rule_id},
+                timeout=timeout,
+            ),
+        )
+
+
 class AsyncRoutes(AsyncResource):
     """Routes of a project. Team token."""
+
+    def __init__(self, transport: AsyncTransport) -> None:
+        super().__init__(transport)
+        #: Inbound rules of an inbound route.
+        self.inbound_rules = AsyncInboundRules(transport)
 
     async def list(
         self, project_id: str, query: ListRoutesQuery | None = None, *, timeout: float | None = None
