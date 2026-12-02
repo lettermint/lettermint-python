@@ -4,6 +4,7 @@ from .client import AsyncLettermint
 from .emails import AsyncEmailBuilder, AsyncEmails
 from .resources import (
     AsyncDomains,
+    AsyncInboundRules,
     AsyncMessages,
     AsyncProjectApiTokens,
     AsyncProjects,
@@ -25,6 +26,7 @@ __all__ = [
     "AsyncDomains",
     "AsyncEmailBuilder",
     "AsyncEmails",
+    "AsyncInboundRules",
     "AsyncLettermint",
     "AsyncMessages",
     "AsyncProjectApiTokens",

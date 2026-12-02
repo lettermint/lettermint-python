@@ -139,6 +139,22 @@ CALLS: list[tuple[str, tuple[Any, ...], str]] = [
     ("routes.update", ("r1", {"name": "Renamed"}), "PUT /routes/{routeId}"),
     ("routes.delete", ("r1",), "DELETE /routes/{routeId}"),
     ("routes.verify_inbound_domain", ("r1",), "POST /routes/{routeId}/verify-inbound-domain"),
+    ("routes.inbound_rules.list", ("r1",), "GET /routes/{routeId}/inbound-rules"),
+    (
+        "routes.inbound_rules.create",
+        ("r1", {"action": "reject", "senders": ["spam.test"]}),
+        "POST /routes/{routeId}/inbound-rules",
+    ),
+    (
+        "routes.inbound_rules.update",
+        ("r1", "rule1", {"position": 1}),
+        "PATCH /routes/{routeId}/inbound-rules/{ruleId}",
+    ),
+    (
+        "routes.inbound_rules.delete",
+        ("r1", "rule1"),
+        "DELETE /routes/{routeId}/inbound-rules/{ruleId}",
+    ),
     ("stats.retrieve", ({"from": "2026-10-01", "to": "2026-10-31"},), "GET /stats"),
     ("suppressions.list", (), "GET /suppressions"),
     ("suppressions.iterate", (), "GET /suppressions"),
@@ -231,15 +247,6 @@ CALLS: list[tuple[str, tuple[Any, ...], str]] = [
     ),
 ]
 
-# Operations without a method yet: the next PR in this stack (route inbound rules) adds them and
-# removes this list.
-PENDING = {
-    "GET /routes/{routeId}/inbound-rules",
-    "POST /routes/{routeId}/inbound-rules",
-    "PATCH /routes/{routeId}/inbound-rules/{ruleId}",
-    "DELETE /routes/{routeId}/inbound-rules/{ruleId}",
-}
-
 LAYOUT = {
     "domains": [
         "activate_dkim_upgrade",
@@ -282,6 +289,7 @@ LAYOUT = {
         "update",
         "verify_inbound_domain",
     ],
+    "routes.inbound_rules": ["create", "delete", "list", "update"],
     "stats": ["retrieve"],
     "suppressions": ["create", "delete", "iterate", "list"],
     "team": [
@@ -358,8 +366,7 @@ def test_every_operation_is_reachable_from_the_sync_client(
             assert list(result) == [{} if dotted == "analytics_pages" else {"id": "x"}]
         assert [operation_of(r) for r in api.requests[before:]] == [key], dotted
         reached.add(key)
-    assert set(OPERATIONS) >= PENDING
-    assert reached == set(OPERATIONS) - PENDING
+    assert reached == set(OPERATIONS)
 
 
 @pytest.mark.anyio
@@ -379,8 +386,7 @@ async def test_every_operation_is_reachable_from_the_async_client(
             await result
         assert [operation_of(r) for r in api.requests[before:]] == [key], dotted
         reached.add(key)
-    assert set(OPERATIONS) >= PENDING
-    assert reached == set(OPERATIONS) - PENDING
+    assert reached == set(OPERATIONS)
 
 
 def _public_methods(obj: Any) -> list[str]:

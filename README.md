@@ -291,6 +291,7 @@ print(resent["message_id"])  # the new message; it links back through resent_fro
 | `projects.api_tokens` | `list(project_id)`, `iterate(project_id)`, `create(project_id, …)`, `delete(project_id, token_id)` |
 | `projects.tracking_domain` | `retrieve`, `update`, `delete`, `verify` |
 | `routes` | `list(project_id)`, `iterate(project_id)`, `create(project_id, …)`, `retrieve`, `update`, `delete`, `verify_inbound_domain` |
+| `routes.inbound_rules` | `list(route_id)`, `create(route_id, …)`, `update(route_id, rule_id, …)`, `delete(route_id, rule_id)` |
 | `stats` | `retrieve` |
 | `suppressions` | `list`, `iterate`, `create`, `delete` |
 | `team` | `retrieve`, `update`, `usage`, `roles`, `retrieve_role`, `create_role`, `update_role`, `delete_role`, `duplicate_role` |
@@ -355,6 +356,21 @@ lettermint.routes.update("route-id", {
 malware = lettermint.messages.retrieve("message-id").get("malware")
 if malware:
     print(malware["signatures"])
+```
+
+`routes.inbound_rules` manages the inbound rules of an inbound route, at most 50. A rule applies one action to messages whose From address matches one of its senders: an email address, or a domain together with its subdomains. Rules are checked in order (`position`, from 1), and the first matching rule decides. `allow` skips the spam threshold, but only for senders that pass DMARC, or aligned DKIM or SPF. `quarantine` holds the message in quarantine. `reject` refuses it during the SMTP transaction with a 550 reply; it is not stored or billed. `create()` takes 1 to 1,000 senders and puts the rule below the others unless you give a `position`. `update()` sends a `PATCH`: leave a field out to keep it, and `senders` replaces the current senders. A sender that another rule with the same action already has raises a `ValidationError`.
+
+```python
+rule = lettermint.routes.inbound_rules.create("route-id", {
+    "action": "reject",
+    "senders": ["spam.example", "bulk@example.com"],
+})["data"]
+lettermint.routes.inbound_rules.update("route-id", rule["id"], {"position": 1})
+
+for rule in lettermint.routes.inbound_rules.list("route-id")["data"]:
+    print(rule["position"], rule["action"], [s["value"] for s in rule["senders"]])
+
+lettermint.routes.inbound_rules.delete("route-id", rule["id"])
 ```
 
 `team.api_tokens.create()` creates a team API token. The new token can only have abilities that the requesting token has. It copies the requesting token's IP allowlist, and it can't outlive the requesting token: `expires_at` defaults to, and can't be later than, its expiry. The value (`data["token"]`) is only returned once, so store it right away. `team.api_tokens.update()` renames a token or replaces its abilities: `abilities` is the token's complete new list. A token can only change tokens whose abilities it also has, and only to abilities it has; to add abilities, the changed token must be limited to the requesting token's IP allowlist and must not expire after it. `team.api_tokens.delete()` stops a token from working immediately; a token can only delete tokens whose abilities it also has.
