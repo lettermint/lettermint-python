@@ -1,4 +1,5 @@
-"""``messages.resend``: the request, both tokens, idempotency and the errors of the endpoint."""
+"""``messages``: ``resend`` (the request, both tokens, idempotency and the errors of the
+endpoint), and the malware found in an inbound message."""
 
 from __future__ import annotations
 
@@ -12,7 +13,12 @@ from lettermint import (
     LettermintValidationError,
     RateLimitError,
 )
-from lettermint.types import PendingSendMailResponse
+from lettermint.types import (
+    ListMessageEventsResponse,
+    MessageData,
+    MessageMalwareData,
+    PendingSendMailResponse,
+)
 
 from .conftest import BASE_URL, SENDING_TOKEN, TEAM_TOKEN, MockAPI
 
@@ -118,3 +124,93 @@ async def test_async_resend(api: MockAPI, aclient: AsyncLettermint) -> None:
     assert api.body() == {"recipients": ["jane@example.test"]}
     await aclient.messages.resend("m1")
     assert api.last.content == b""
+
+
+MALWARE: MessageMalwareData = {
+    "signatures": ["Win.Trojan.Agent-123", "Eicar-Test-Signature"],
+    "detections": [
+        {
+            "signature": "Win.Trojan.Agent-123",
+            "kind": "trojan",
+            "platform": "win",
+            "family": "Agent",
+        },
+        {"signature": "Eicar-Test-Signature", "kind": "test", "platform": None, "family": None},
+    ],
+}
+
+INBOUND: MessageData = {
+    "id": "m1",
+    "type": "inbound",
+    "status": "quarantined",
+    "delivery_mode": "live",
+    "sandbox_result": None,
+    "status_changed_at": "2026-12-01T09:00:00Z",
+    "scheduled_at": None,
+    "tag": None,
+    "tags": [],
+    "from_email": "sender@example.test",
+    "from_name": None,
+    "reply_to": None,
+    "subject": "Invoice",
+    "to": None,
+    "cc": None,
+    "bcc": None,
+    "attachments": None,
+    "metadata": None,
+    "route_id": "r1",
+    "created_at": "2026-12-01T09:00:00Z",
+    "malware": MALWARE,
+}
+
+
+def test_retrieve_returns_the_malware_of_an_inbound_message(
+    api: MockAPI, client: Lettermint
+) -> None:
+    api.json(200, INBOUND)
+    message: MessageData = client.messages.retrieve("m1")
+    assert message == INBOUND
+    malware = message.get("malware")
+    assert malware is not None
+    assert malware["signatures"] == ["Win.Trojan.Agent-123", "Eicar-Test-Signature"]
+    assert [d["kind"] for d in malware["detections"]] == ["trojan", "test"]
+    assert malware["detections"][1]["platform"] is None
+    assert str(api.last.url) == f"{BASE_URL}/messages/m1"
+    assert api.last.headers["authorization"] == f"Bearer {TEAM_TOKEN}"
+
+
+def test_retrieve_leaves_out_malware_when_none_was_found(api: MockAPI, client: Lettermint) -> None:
+    clean = {key: value for key, value in INBOUND.items() if key != "malware"}
+    api.json(200, clean)
+    assert "malware" not in client.messages.retrieve("m1")
+
+
+def test_events_include_the_malware_detection(api: MockAPI, client: Lettermint) -> None:
+    page: ListMessageEventsResponse = {
+        "data": [
+            {
+                "message_id": "m1",
+                "event": "inbound_malware_detected",
+                "tag": None,
+                "tags": [],
+                "metadata": {"signatures": ["Eicar-Test-Signature"]},
+                "timestamp": "2026-12-01T09:00:00Z",
+            }
+        ],
+        "path": f"{BASE_URL}/messages/m1/events",
+        "per_page": 30,
+        "next_cursor": None,
+        "next_page_url": None,
+        "prev_cursor": None,
+        "prev_page_url": None,
+    }
+    api.json(200, page)
+    events = client.messages.events("m1")
+    assert [event["event"] for event in events["data"]] == ["inbound_malware_detected"]
+
+
+@pytest.mark.anyio
+async def test_async_retrieve_returns_the_malware(api: MockAPI, aclient: AsyncLettermint) -> None:
+    api.json(200, INBOUND)
+    message = await aclient.messages.retrieve("m1")
+    assert message.get("malware") == MALWARE

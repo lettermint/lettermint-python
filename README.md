@@ -271,6 +271,7 @@ project = lettermint.projects.create({"name": "Production"})
 print(project["api_token"])  # the new project's sending token, shown once
 
 stats = lettermint.stats.retrieve({"from": "2026-10-01", "to": "2026-10-31"})
+print(stats["totals"].get("complaint_rate"))  # spam complaints per delivered email, 0.002 is 0.2%
 html = lettermint.messages.html("message-id")
 ```
 
@@ -341,6 +342,19 @@ try:
     lettermint.projects.tracking_domain.verify("project-id")
 except ValidationError as error:
     print(error.message, error.body["data"]["found_cname"])
+```
+
+`routes.create()` and `routes.update()` take the inbound settings of an inbound route, at the top level or in `inbound_settings`. `inbound_quarantine_malware` (on by default) holds messages that contain malware in quarantine; when it is off, they are processed like other messages. Either way, `messages.retrieve()` returns the signatures that matched in `malware`. `inbound_unmatched_action` decides what happens to messages that no inbound rule matches: `spam_filter` (the default) lets the spam threshold decide, `quarantine` holds them in quarantine, and `reject` refuses them during the SMTP transaction.
+
+```python
+lettermint.routes.update("route-id", {
+    "inbound_quarantine_malware": True,
+    "inbound_unmatched_action": "quarantine",
+})
+
+malware = lettermint.messages.retrieve("message-id").get("malware")
+if malware:
+    print(malware["signatures"])
 ```
 
 `team.api_tokens.create()` creates a team API token. The new token can only have abilities that the requesting token has. It copies the requesting token's IP allowlist, and it can't outlive the requesting token: `expires_at` defaults to, and can't be later than, its expiry. The value (`data["token"]`) is only returned once, so store it right away. `team.api_tokens.update()` renames a token or replaces its abilities: `abilities` is the token's complete new list. A token can only change tokens whose abilities it also has, and only to abilities it has; to add abilities, the changed token must be limited to the requesting token's IP allowlist and must not expire after it. `team.api_tokens.delete()` stops a token from working immediately; a token can only delete tokens whose abilities it also has.
