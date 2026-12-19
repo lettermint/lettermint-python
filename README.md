@@ -416,6 +416,13 @@ role = lettermint.team.create_role({
 lettermint.team.delete_role(role["id"], {"replacement_role_id": "member-role-id"})
 ```
 
+`webhooks.test()` sends a test delivery. Without a body it sends a `webhook.test` event. Pass `event` with one of the webhook's events to send a sample of that event, and `email` to choose the address in it: the recipient of an outbound message event, the sender of an inbound event, or the suppressed address of a suppression event. A sample has the shape of the real event, `"test": true` and IDs that do not exist.
+
+```python
+lettermint.webhooks.test("webhook-id")  # a webhook.test event
+lettermint.webhooks.test("webhook-id", {"event": "message.delivered", "email": "jane@example.com"})
+```
+
 `webhooks.deliveries.retry()` sends a delivery's original payload to the webhook again now. The retry counts as a delivery attempt; if it fails with a retryable error, the automatic retries continue. The API answers `409` (`ConflictError`) when the webhook is disabled, the delivery cannot be retried or a retry is already in progress.
 
 ### Query parameters and pagination

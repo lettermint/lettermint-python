@@ -101,6 +101,7 @@ from .._generated.types import (
     TeamRoleData,
     TeamRoleListResponse,
     TeamUsageDetailData,
+    TestWebhookData,
     TestWebhookResponse,
     UpdateDomainProjectsData,
     UpdateInboundRuleRequest,
@@ -1626,14 +1627,28 @@ class Webhooks(Resource):
             ),
         )
 
-    def test(self, webhook_id: str, *, timeout: float | None = None) -> TestWebhookResponse:
-        """Sends a ``webhook.test`` delivery."""
+    def test(
+        self,
+        webhook_id: str,
+        body: TestWebhookData | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> TestWebhookResponse:
+        """Sends a test delivery to the webhook.
+
+        Without ``body``, it sends a ``webhook.test`` event. Pass ``{"event": ...}`` with one of
+        the webhook's events to send a sample of that event, and ``"email"`` to choose the address
+        in it (the recipient of an outbound message event, the sender of an inbound event, or the
+        suppressed address of a suppression event). A sample has the shape of the real event,
+        ``"test": true`` and IDs that do not exist.
+        """
         return cast(
             TestWebhookResponse,
             self._request(
                 "POST /webhooks/{webhookId}/test",
                 "webhooks.test",
                 path={"webhookId": webhook_id},
+                **({} if body is None else {"body": body}),
                 timeout=timeout,
             ),
         )

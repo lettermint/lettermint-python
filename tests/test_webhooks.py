@@ -1,5 +1,5 @@
 """``webhooks.deliveries.retry`` and the delivery fields: the request, the token and the errors.
-Also the webhook scopes that exclude projects or routes."""
+Also the webhook scopes that exclude projects or routes, and the sample events of ``webhooks.test``."""
 
 from __future__ import annotations
 
@@ -17,7 +17,9 @@ from lettermint import (
     NotFoundError,
     PermissionDeniedError,
     RateLimitError,
+    ValidationError,
 )
+from lettermint import types as lm_types
 from lettermint.types import (
     RetryWebhookDeliveryResponse,
     StoreWebhookData,
@@ -164,3 +166,87 @@ def test_create_and_update_send_the_exclusion_scopes(api: MockAPI, client: Lette
     client.webhooks.update("w1", updated)
     assert api.last.method == "PUT"
     assert api.body() == {"scope": "except_routes", "route_ids": ["r-test"]}
+
+
+# ``Test*`` types are used through the module, so pytest does not collect them as test classes.
+TEST_QUEUED: lm_types.TestWebhookResponse = {
+    "message": "Test webhook dispatched.",
+    "delivery_id": "dl9",
+}
+
+
+def test_webhook_test_without_a_body_sends_no_body(api: MockAPI, client: Lettermint) -> None:
+    api.json(200, TEST_QUEUED)
+    result: lm_types.TestWebhookResponse = client.webhooks.test("w1")
+    assert result == TEST_QUEUED
+    assert api.last.method == "POST"
+    assert str(api.last.url) == f"{BASE_URL}/webhooks/w1/test"
+    assert api.last.headers["authorization"] == f"Bearer {TEAM_TOKEN}"
+    assert "x-lettermint-token" not in api.last.headers
+    assert "idempotency-key" not in api.last.headers
+    assert api.last.content == b""
+    assert "content-type" not in api.last.headers
+    client.webhooks.test("w1", None)
+    assert api.last.content == b""
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"event": "message.delivered"},
+        {"event": "message.inbound", "email": "jane@example.com"},
+        {"event": "message.delivered", "email": None},
+        {"email": "jane@example.com"},
+        {},
+    ],
+)
+def test_webhook_test_sends_the_sample_event_as_json(
+    api: MockAPI, client: Lettermint, body: lm_types.TestWebhookData
+) -> None:
+    api.json(200, TEST_QUEUED)
+    assert client.webhooks.test("w1", body) == TEST_QUEUED
+    assert api.last.method == "POST"
+    assert str(api.last.url) == f"{BASE_URL}/webhooks/w1/test"
+    assert api.last.headers["content-type"] == "application/json"
+    assert api.body() == body
+
+
+def test_webhook_test_keeps_its_signature_for_existing_calls() -> None:
+    for cls in (Lettermint, AsyncLettermint):
+        client = cls(team_token=TEAM_TOKEN)
+        parameters = inspect.signature(client.webhooks.test).parameters
+        assert list(parameters) == ["webhook_id", "body", "timeout"]
+        assert parameters["body"].default is None
+        assert parameters["timeout"].kind is inspect.Parameter.KEYWORD_ONLY
+
+
+def test_webhook_test_needs_the_team_token(api: MockAPI) -> None:
+    sending_only = Lettermint(SENDING_TOKEN, base_url=BASE_URL, http_client=api.sync_client())
+    with pytest.raises(LettermintConfigError, match=r"^webhooks\.test needs team_token"):
+        sending_only.webhooks.test("w1", {"event": "message.delivered"})
+    assert api.requests == []
+
+
+def test_an_invalid_sample_request_is_a_validation_error(api: MockAPI, client: Lettermint) -> None:
+    api.json(
+        422,
+        {
+            "message": "The selected event is invalid.",
+            "errors": {"event": ["The selected event is invalid."]},
+        },
+    )
+    with pytest.raises(ValidationError) as caught:
+        client.webhooks.test("w1", {"event": "message.bounced"})
+    assert caught.value.status == 422
+    assert caught.value.errors == {"event": ["The selected event is invalid."]}
+
+
+@pytest.mark.anyio
+async def test_async_webhook_test(api: MockAPI, aclient: AsyncLettermint) -> None:
+    api.json(200, TEST_QUEUED)
+    assert await aclient.webhooks.test("w1") == TEST_QUEUED
+    assert api.last.content == b""
+    assert "content-type" not in api.last.headers
+    assert await aclient.webhooks.test("w1", {"event": "message.delivered"}) == TEST_QUEUED
+    assert api.body() == {"event": "message.delivered"}
+    assert api.last.headers["authorization"] == f"Bearer {TEAM_TOKEN}"
