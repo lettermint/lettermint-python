@@ -379,6 +379,29 @@ class Domains(Resource):
             ),
         )
 
+    def reactivate(
+        self, domain_id: str, *, timeout: float | None = None
+    ) -> DomainMutationResponse:
+        """Reactivates an inactive domain and restarts its DNS verification.
+
+        A domain becomes inactive (``deactivated_at`` is set) when it is not verified for 30
+        days. Lettermint then removes its DKIM records, and the domain cannot send. For a domain
+        with managed DKIM, reactivation creates two new DKIM CNAME records: update them in your
+        DNS, because the old targets no longer exist. A domain with a DKIM TXT record keeps its
+        record. The domain then starts verification again, with a new 30 days. An active domain
+        is returned unchanged. HTTP 422 (``DOMAIN_REACTIVATION_UNAVAILABLE``) when the domain
+        cannot be reactivated.
+        """
+        return cast(
+            DomainMutationResponse,
+            self._request(
+                "POST /domains/{domainId}/reactivate",
+                "domains.reactivate",
+                path={"domainId": domain_id},
+                timeout=timeout,
+            ),
+        )
+
 
 class Messages(Resource):
     """Sent and received messages. Team token.

@@ -1,19 +1,28 @@
-"""``domains``: the managed DKIM upgrade and DKIM key rotation."""
+"""``domains``: the managed DKIM upgrade, DKIM key rotation, reactivation and the DKIM selector
+prefix."""
 
 from __future__ import annotations
 
+import inspect
 from typing import Any
 
 import pytest
 
 from lettermint import (
     AsyncLettermint,
+    ConflictError,
     Lettermint,
     LettermintConfigError,
     NotFoundError,
     ValidationError,
 )
-from lettermint.types import DomainDkimTransition, DomainMutationResponse
+from lettermint.types import (
+    DomainData,
+    DomainDkimTransition,
+    DomainListData,
+    DomainMutationResponse,
+    StoreDomainData,
+)
 
 from .conftest import BASE_URL, SENDING_TOKEN, TEAM_TOKEN, MockAPI
 
@@ -185,3 +194,177 @@ async def test_async_dkim_methods(
     assert await getattr(aclient.domains, name)("d1") == response_with(transition)
     assert_team_request(api, method, path)
     assert api.last.content == b""
+
+
+REACTIVATED: DomainMutationResponse = {
+    "data": {
+        "id": "d1",
+        "domain": "acme.test",
+        "dkim_mode": "managed_cname",
+        "dkim_selector_prefix": "acme",
+        "rotation_ready": False,
+        "dkim_transition": None,
+        "status_changed_at": "2026-12-19T09:00:00Z",
+        "deactivated_at": None,
+        "dns_records": [
+            {
+                "id": "r2",
+                "type": "CNAME",
+                "hostname": "acme1._domainkey",
+                "fqdn": "acme1._domainkey.acme.test",
+                "content": "acme1.acme-test.dkim.lettermint.test",
+                "status": "pending",
+                "purpose": "dkim",
+                "verification_scope": "current",
+                "required_for_verification": True,
+                "verified_at": None,
+                "last_checked_at": None,
+            }
+        ],
+        "created_at": "2026-10-01T09:00:00Z",
+    },
+    "message": "Domain reactivated.",
+}
+
+
+def test_reactivate_posts_without_a_body_with_the_team_token(
+    api: MockAPI, client: Lettermint
+) -> None:
+    api.json(200, REACTIVATED)
+    result: DomainMutationResponse = client.domains.reactivate("d1")
+    assert result == REACTIVATED
+    assert result["data"].get("deactivated_at") is None
+    assert [r["fqdn"] for r in result["data"].get("dns_records", [])] == [
+        "acme1._domainkey.acme.test"
+    ]
+    assert_team_request(api, "POST", "/domains/d1/reactivate")
+    assert api.last.content == b""
+    assert "content-type" not in api.last.headers
+
+
+def test_reactivate_takes_no_body_or_idempotency_key() -> None:
+    for cls in (Lettermint, AsyncLettermint):
+        client = cls(team_token=TEAM_TOKEN)
+        parameters = inspect.signature(client.domains.reactivate).parameters
+        assert list(parameters) == ["domain_id", "timeout"]
+
+
+def test_reactivating_an_active_domain_returns_it_unchanged(
+    api: MockAPI, client: Lettermint
+) -> None:
+    active: DomainMutationResponse = {
+        "data": {**REACTIVATED["data"], "status_changed_at": None},
+        "message": "The domain is active.",
+    }
+    api.json(200, active)
+    assert client.domains.reactivate("d1") == active
+
+
+def test_a_domain_that_cannot_be_reactivated_is_a_validation_error(
+    api: MockAPI, client: Lettermint
+) -> None:
+    api.json(
+        422,
+        {
+            "error": {
+                "code": "DOMAIN_REACTIVATION_UNAVAILABLE",
+                "message": "The domain cannot be reactivated.",
+            }
+        },
+    )
+    with pytest.raises(ValidationError) as caught:
+        client.domains.reactivate("d1")
+    assert caught.value.status == 422
+    assert caught.value.code == "DOMAIN_REACTIVATION_UNAVAILABLE"
+
+
+def test_reactivating_an_unknown_domain_is_not_found(api: MockAPI, client: Lettermint) -> None:
+    api.json(404, {"error": {"code": "RESOURCE_NOT_FOUND", "message": "Not found."}})
+    with pytest.raises(NotFoundError) as caught:
+        client.domains.reactivate("missing")
+    assert caught.value.status == 404
+    assert caught.value.code == "RESOURCE_NOT_FOUND"
+
+
+def test_reactivate_needs_the_team_token(api: MockAPI) -> None:
+    sending_only = Lettermint(SENDING_TOKEN, base_url=BASE_URL, http_client=api.sync_client())
+    with pytest.raises(LettermintConfigError, match=r"^domains\.reactivate needs team_token"):
+        sending_only.domains.reactivate("d1")
+    assert api.requests == []
+
+
+def test_reactivate_checks_and_encodes_the_domain_id(api: MockAPI, client: Lettermint) -> None:
+    api.json(200, REACTIVATED)
+    for invalid in ("", ".."):
+        with pytest.raises(LettermintConfigError, match=r"^domains\.reactivate: domainId"):
+            client.domains.reactivate(invalid)
+    assert api.requests == []
+    client.domains.reactivate("d/1")
+    assert api.last.url.raw_path == b"/v1/domains/d%2F1/reactivate"
+
+
+@pytest.mark.anyio
+async def test_async_reactivate(api: MockAPI, aclient: AsyncLettermint) -> None:
+    api.json(200, REACTIVATED)
+    result: DomainMutationResponse = await aclient.domains.reactivate("d1")
+    assert result == REACTIVATED
+    assert_team_request(api, "POST", "/domains/d1/reactivate")
+    assert api.last.content == b""
+    assert "content-type" not in api.last.headers
+
+
+@pytest.mark.anyio
+async def test_async_reactivate_errors(api: MockAPI, aclient: AsyncLettermint) -> None:
+    api.json(422, {"error": {"code": "DOMAIN_REACTIVATION_UNAVAILABLE", "message": "No."}})
+    with pytest.raises(ValidationError) as caught:
+        await aclient.domains.reactivate("d1")
+    assert caught.value.code == "DOMAIN_REACTIVATION_UNAVAILABLE"
+
+
+def test_inactive_domains_carry_deactivated_at(api: MockAPI, client: Lettermint) -> None:
+    inactive: DomainData = {**REACTIVATED["data"], "deactivated_at": "2026-12-01T00:00:00Z"}
+    api.json(200, inactive)
+    assert client.domains.retrieve("d1").get("deactivated_at") == "2026-12-01T00:00:00Z"
+    listed: DomainListData = {
+        "id": "d1",
+        "domain": "acme.test",
+        "status": "failed_verification",
+        "dkim_mode": "managed_cname",
+        "status_changed_at": None,
+        "deactivated_at": "2026-12-01T00:00:00Z",
+        "created_at": "2026-10-01T09:00:00Z",
+    }
+    api.json(200, {"data": [listed], "next_cursor": None})
+    assert [d.get("deactivated_at") for d in client.domains.iterate()] == ["2026-12-01T00:00:00Z"]
+
+
+def test_an_inactive_domain_cannot_be_verified(api: MockAPI, client: Lettermint) -> None:
+    api.json(409, {"error": {"code": "DOMAIN_INACTIVE", "message": "Reactivate it first."}})
+    with pytest.raises(ConflictError) as caught:
+        client.domains.verify_dns_records("d1")
+    assert caught.value.code == "DOMAIN_INACTIVE"
+
+
+@pytest.mark.parametrize(
+    ("body", "sent"),
+    [
+        ({"domain": "acme.test"}, {"domain": "acme.test"}),
+        (
+            {"domain": "acme.test", "dkim_selector_prefix": "acme"},
+            {"domain": "acme.test", "dkim_selector_prefix": "acme"},
+        ),
+        (
+            {"domain": "acme.test", "dkim_selector_prefix": None},
+            {"domain": "acme.test", "dkim_selector_prefix": None},
+        ),
+    ],
+)
+def test_create_sends_the_dkim_selector_prefix(
+    api: MockAPI, client: Lettermint, body: StoreDomainData, sent: dict[str, Any]
+) -> None:
+    api.json(201, REACTIVATED["data"])
+    created = client.domains.create(body)
+    assert created.get("dkim_selector_prefix") == "acme"
+    assert api.last.method == "POST"
+    assert str(api.last.url) == f"{BASE_URL}/domains"
+    assert api.body() == sent

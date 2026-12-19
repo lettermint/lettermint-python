@@ -284,7 +284,7 @@ print(resent["message_id"])  # the new message; it links back through resent_fro
 
 | Attribute | Methods |
 | --- | --- |
-| `domains` | `list`, `iterate`, `create`, `retrieve`, `delete`, `verify_dns_records`, `verify_dns_record`, `update_projects`, `start_dkim_upgrade`, `cancel_dkim_upgrade`, `activate_dkim_upgrade`, `rotate_dkim_key` |
+| `domains` | `list`, `iterate`, `create`, `retrieve`, `delete`, `verify_dns_records`, `verify_dns_record`, `update_projects`, `start_dkim_upgrade`, `cancel_dkim_upgrade`, `activate_dkim_upgrade`, `rotate_dkim_key`, `reactivate` |
 | `messages` | `list`, `iterate`, `retrieve`, `events`, `iterate_events`, `source`, `html`, `text`, `reschedule`, `cancel`, `process`, `resend` |
 | `projects` | `list`, `iterate`, `create`, `retrieve`, `update`, `delete`, `rotate_token` |
 | `projects.report_forwarding` | `retrieve`, `update`, `delete`, `verify`, `resend_code` |
@@ -312,6 +312,16 @@ for record in domain.get("dns_records", []):
 transition = lettermint.domains.retrieve("domain-id").get("dkim_transition")
 if transition and transition["state"] == "ready_to_activate":
     lettermint.domains.activate_dkim_upgrade("domain-id")
+```
+
+A domain becomes inactive when it is not verified for 30 days: `deactivated_at` is set, Lettermint removes its DKIM records and the domain cannot send. DNS verification of an inactive domain raises a `ConflictError` (`DOMAIN_INACTIVE`). `domains.reactivate()` restarts verification with a new 30 days. For a domain with managed DKIM it creates two new DKIM CNAME records; update them in your DNS, because the old targets no longer exist. A domain with a DKIM TXT record keeps its record, and an active domain is returned unchanged. `domains.create()` takes an optional `dkim_selector_prefix` (`acme` gives the selectors `acme1` and `acme2`), which cannot be changed later.
+
+```python
+domain = lettermint.domains.retrieve("domain-id")
+if domain.get("deactivated_at"):
+    reactivated = lettermint.domains.reactivate("domain-id")["data"]
+    for record in reactivated.get("dns_records", []):
+        print(record["type"], record["fqdn"], record["content"])
 ```
 
 `team.invites.create()` invites a person to the team with a role and project access, and emails the invitation. The team needs a free seat, and the Owner role cannot be assigned. `team.invites.update()` replaces the email address, role and project access of a pending invite; it sends a new email only when the address changes. `team.invites.revoke()` revokes it.
