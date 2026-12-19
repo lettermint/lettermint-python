@@ -1,4 +1,5 @@
-"""``webhooks.deliveries.retry`` and the delivery fields: the request, the token and the errors."""
+"""``webhooks.deliveries.retry`` and the delivery fields: the request, the token and the errors.
+Also the webhook scopes that exclude projects or routes."""
 
 from __future__ import annotations
 
@@ -17,7 +18,12 @@ from lettermint import (
     PermissionDeniedError,
     RateLimitError,
 )
-from lettermint.types import RetryWebhookDeliveryResponse, WebhookDeliveryData
+from lettermint.types import (
+    RetryWebhookDeliveryResponse,
+    StoreWebhookData,
+    UpdateWebhookData,
+    WebhookDeliveryData,
+)
 
 from .conftest import BASE_URL, SENDING_TOKEN, TEAM_TOKEN, MockAPI
 
@@ -135,3 +141,26 @@ def test_deliveries_carry_next_retry_at(
     api.json(200, {"data": [{"id": "dl1", "next_retry_at": next_retry_at}], "next_cursor": None})
     page = client.webhooks.deliveries.list("w1")
     assert page["data"][0]["next_retry_at"] == next_retry_at
+
+
+def test_deliveries_can_fail_with_a_connection_error(api: MockAPI, client: Lettermint) -> None:
+    api.json(200, {"id": "dl1", "status": "connection_error", "next_retry_at": None})
+    assert client.webhooks.deliveries.retrieve("w1", "dl1")["status"] == "connection_error"
+
+
+def test_create_and_update_send_the_exclusion_scopes(api: MockAPI, client: Lettermint) -> None:
+    created: StoreWebhookData = {
+        "name": "All but staging",
+        "url": "https://acme.test/hook",
+        "events": ["message.delivered"],
+        "scope": "except_projects",
+        "project_ids": ["p-staging"],
+    }
+    api.json(201, {"data": {"id": "w1"}, "message": "Created."})
+    client.webhooks.create(created)
+    assert api.body() == created
+    updated: UpdateWebhookData = {"scope": "except_routes", "route_ids": ["r-test"]}
+    api.json(200, {"data": {"id": "w1"}, "message": "Updated."})
+    client.webhooks.update("w1", updated)
+    assert api.last.method == "PUT"
+    assert api.body() == {"scope": "except_routes", "route_ids": ["r-test"]}
